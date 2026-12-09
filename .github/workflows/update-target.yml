@@ -1,0 +1,108 @@
+# Updates one pin on update/<target>, runs CI on it, and pushes the commit to
+# main when CI passes. A push with GITHUB_TOKEN starts no workflows, so CI does
+# not run again on main; it already built this exact commit and filled the cache.
+name: Update target
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: silo-server, silo-ffmpeg or nixpkgs
+        type: string
+        required: true
+
+env:
+  BRANCH: update/${{ inputs.target }}
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      changed: ${{ steps.push.outputs.changed }}
+      sha: ${{ steps.push.outputs.sha }}
+    steps:
+      # The run's own commit goes stale once an earlier target has pushed, so
+      # start from the current main.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update
+        id: update
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          case $TARGET in
+            silo-server)
+              bash pkgs/silo-server/update.sh
+              title="Update silo-server to $(jq -r '.rev[:12]' pkgs/silo-server/release.json)"
+              ;;
+            silo-ffmpeg)
+              bash pkgs/silo-ffmpeg/update.sh
+              title="Update silo-ffmpeg to $(jq -r .version pkgs/silo-ffmpeg/release.json)"
+              ;;
+            nixpkgs)
+              nix flake update nixpkgs
+              title="Update nixpkgs to $(date -ud "@$(jq -r .nodes.nixpkgs.locked.lastModified flake.lock)" +%F)"
+              ;;
+            *)
+              echo "unknown target $TARGET" >&2
+              exit 1
+              ;;
+          esac
+          echo "title=$title" >>"$GITHUB_OUTPUT"
+
+      - name: Push
+        id: push
+        env:
+          TITLE: ${{ steps.update.outputs.title }}
+        run: |
+          if git diff --quiet; then
+            echo "Already up to date."
+            echo changed=false >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -qam "$TITLE"
+          git push -f origin "HEAD:refs/heads/$BRANCH"
+          echo changed=true >>"$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+
+  check:
+    needs: update
+    if: needs.update.outputs.changed == 'true'
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: update/${{ inputs.target }}
+    secrets: inherit
+
+  # A failed check leaves the branch in place to inspect; the next run replaces
+  # it.
+  merge:
+    needs: [update, check]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      # Moves main to the exact commit CI built, through the API rather than a
+      # git push: a shallow checkout lacks main's commit, so git cannot tell the
+      # push is a fast-forward and rejects it. force=false makes GitHub refuse a
+      # non-fast-forward, so if someone pushed to main during the check, this
+      # fails rather than landing an untested combination, and the next run
+      # retries.
+      - name: Push to main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ needs.update.outputs.sha }}
+        run: |
+          gh api -X PATCH "repos/$REPO/git/refs/heads/main" -f sha="$SHA" -F force=false
+          gh api -X DELETE "repos/$REPO/git/refs/heads/$BRANCH"

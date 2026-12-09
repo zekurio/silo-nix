@@ -1,0 +1,11 @@
+{
+  "version": "0-unstable-2026-12-09",
+  "rev": "3c5053e7b1c2e5635af298e9da67fa8b75b569b5",
+  "hash": "sha256-HpBi6hXHSxnGsJ5yApfV4QbfAhSvqEDiFn8d/npIVl8=",
+  "pnpmDepsHash": "sha256-J3GCo/2pYos64moA7zTfU5Vy03vgDqTDCcQeVGhyUIA=",
+  "vendorHash": "sha256-4XfDpLXkoEQ8H14pRLR8SaMu+qJYv6SDCHfc2irSl50=",
+  "go": {
+    "version": "1.27.5",
+    "hash": "sha256-cri6xmlmaxpycG8HA7q/iTbzFhg6/UzcR5rbKlmzR3k="
+  }
+}

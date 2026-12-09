@@ -1,0 +1,31 @@
+# Looks for new Silo commits, a new silo-ffmpeg and a newer nixpkgs once a
+# day. Each one that changed gets its own branch, is built and checked, and
+# lands on main.
+name: Update
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+# A second run waits for the first instead of racing it on the same branches.
+concurrency:
+  group: update
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    name: Update ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      # One at a time, so each target starts from the main the previous one
+      # pushed, and what lands on main is the commit CI built.
+      max-parallel: 1
+      matrix:
+        target: [silo-ffmpeg, silo-server, nixpkgs]
+    uses: ./.github/workflows/update-target.yml
+    with:
+      target: ${{ matrix.target }}
+    secrets: inherit
