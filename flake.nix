@@ -24,14 +24,20 @@
         packages // { default = packages.silo-server; }
       );
 
-      nixosModules.default =
-        { pkgs, ... }:
-        {
-          imports = [ ./modules/silo.nix ];
-          # The packages the service options default to, built with this
-          # flake's nixpkgs.
-          _module.args.siloPackages = self.packages.${pkgs.stdenv.hostPlatform.system};
-        };
+      nixosModules.default = {
+        key = "silo-nix:nixosModules.default";
+        imports = [
+          ./modules/silo.nix
+          (
+            { pkgs, ... }:
+            {
+              # The packages the service options default to, built with this
+              # flake's nixpkgs.
+              _module.args.siloPackages = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system};
+            }
+          )
+        ];
+      };
 
       checks = forAllSystems (
         pkgs:

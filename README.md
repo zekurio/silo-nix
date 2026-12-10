@@ -85,7 +85,8 @@ Web install point into `/var/lib/silo`.
 | `port` | `8080` | Web app and API. |
 | `jellyfinPort` | `8096` | Jellyfin-compatible API. |
 | `audiobookshelfPort` | `13378` | Audiobookshelf-compatible API. |
-| `openFirewall` | `false` | Opens the three ports above. |
+| `directUdpPort` | `8094` | UDP port for direct connections. |
+| `openFirewall` | `false` | Opens the four ports above (TCP and direct UDP). |
 | `secretKeyFile` | `null` | File holding `SECRET_KEY`. Null generates one in `/var/lib/silo/secret-key`. |
 | `settings` | `{ }` | Deployment document, passed as `SILO_CONFIG_FILE`. Declares plugins. |
 | `environment` | `{ }` | Extra variables. They win over the module's own. |
@@ -139,9 +140,11 @@ that setting read-only in the admin UI.
 ### Hardware transcoding
 
 The service runs in the `render` and `video` groups and has no device
-restrictions. Point Silo at the GPU with variables such as
-`SILO_HW_ACCEL = "auto"`, `SILO_HW_DEVICE = "/dev/dri/renderD128"` and, for
-Intel, `LIBVA_DRIVER_NAME = "iHD"`. The drivers come from the host's
+restrictions. On hosts with `hardware.nvidia` enabled, `nvidia-smi` is added to
+the service's `PATH` so GPU detection and utilization metrics work. Point Silo
+at the GPU with variables such as `SILO_HW_ACCEL = "auto"`,
+`SILO_HW_DEVICE = "/dev/dri/renderD128"` and, for Intel,
+`LIBVA_DRIVER_NAME = "iHD"`. The drivers come from the host's
 `hardware.graphics`.
 
 FFmpeg loads those drivers from `/run/opengl-driver`, which your nixpkgs

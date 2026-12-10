@@ -27,12 +27,18 @@ pkgs.testers.runNixOSTest {
   };
 
   nodes.declared = {
-    imports = [ module ];
+    # Importing the module twice verifies flake-level deduplication.
+    imports = [
+      module
+      module
+    ];
     virtualisation = vm;
 
     services.silo = {
       enable = true;
       port = 8090;
+      directUdpPort = 8095;
+      openFirewall = true;
       secretKeyFile = "/etc/silo-test/secret-key";
       credentials.example = "/etc/silo-test/example";
       settings.apiVersion = 1;
@@ -96,13 +102,17 @@ pkgs.testers.runNixOSTest {
           extensions = server.succeed("runuser -u silo -- psql -d silo -tAc 'SELECT extname FROM pg_extension'")
           for extension in ["vector", "pg_trgm", "citext", "pg_stat_statements"]:
               assert extension in extensions, f"{extension} is missing: {extensions}"
+          # pg_stat_statements only works when its library is preloaded.
+          server.succeed("runuser -u postgres -- psql -d silo -tAc 'SELECT count(*) FROM pg_stat_statements'")
           # The silo role runs its migrations without being a superuser.
           server.succeed("runuser -u silo -- psql -d silo -tAc 'SELECT rolsuper FROM pg_roles WHERE rolname = current_user' | grep -qx f")
 
       with subtest("the service finds its tools"):
-          path = [line for line in environ(server).splitlines() if line.startswith("PATH=")][0]
+          env = environ(server)
+          path = [line for line in env.splitlines() if line.startswith("PATH=")][0]
           assert "silo-ffmpeg" in path, path
           assert "postgresql" in path, path
+          assert "SILO_NET_DIRECT_UDP_PORT=8094" in env, env
 
       with subtest("state stays private"):
           server.succeed("test \"$(stat -c '%a %U' /var/lib/silo)\" = '750 silo'")
@@ -126,6 +136,12 @@ pkgs.testers.runNixOSTest {
           assert "SECRET_KEY_FILE=/run/credentials/silo.service/secret-key" in env, env
           assert "SILO_CONFIG_FILE=/nix/store/" in env, env
           assert "SILO_PUBLIC_URL=https://media.example.test" in env, env
+          assert "SILO_NET_DIRECT_UDP_PORT=8095" in env, env
+          # openFirewall opens TCP listeners and the direct UDP port.
+          rules = declared.succeed("iptables-save")
+          for tcp_port in ["8090", "8096", "13378"]:
+              assert f"--dport {tcp_port}" in rules, rules
+          assert "-p udp -m udp --dport 8095" in rules, rules
           # No key is generated when one is given.
           declared.fail("test -e /var/lib/silo/secret-key")
           # systemd hands the root-only files to the service.

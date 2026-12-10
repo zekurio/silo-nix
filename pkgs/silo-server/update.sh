@@ -14,7 +14,11 @@ repo=Silo-Server/silo-server
 fake=sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 
 nix() {
-  command nix --extra-experimental-features 'nix-command flakes' "$@"
+  local extra=()
+  if [[ -n ${GITHUB_TOKEN:-} ]]; then
+    extra=(--option extra-access-tokens "github.com=$GITHUB_TOKEN")
+  fi
+  command nix --extra-experimental-features 'nix-command flakes' "${extra[@]}" "$@"
 }
 
 # GitHub allows few unauthenticated API requests per address, and CI runners
@@ -33,10 +37,18 @@ if [[ $rev == "$current" ]]; then
   exit 0
 fi
 
-version=0-unstable-$(date -ud "$(jq -r .commit.committer.date <<<"$commit")" +%F)
+commitDate=$(jq -r .commit.committer.date <<<"$commit")
+version=0-unstable-$(date -ud "$commitDate" +%F)
 hash=$(nix flake prefetch --json "github:$repo/$rev" | jq -r .hash)
 
-go=$(curl -fsSL "https://raw.githubusercontent.com/$repo/$rev/go.mod" | sed -n 's/^go \([0-9.]*\)$/\1/p')
+goMod=$(curl -fsSL "https://raw.githubusercontent.com/$repo/$rev/go.mod")
+go=$(sed -n 's/^go \([0-9.]*\)[[:space:]]*$/\1/p' <<<"$goMod")
+if [[ $go != *.*.* ]]; then
+  toolchain=$(sed -n 's/^toolchain go\([0-9.]*\)[[:space:]]*$/\1/p' <<<"$goMod")
+  if [[ -n $toolchain ]]; then
+    go=$toolchain
+  fi
+fi
 if [[ $go != 1.27.* ]]; then
   echo "go.mod asks for Go '$go', and package.nix builds with go_1_27. Change both." >&2
   exit 1
@@ -46,17 +58,29 @@ if [[ $go != "$(jq -r .go.version "$release")" ]]; then
   goHash=$(nix store prefetch-file --json "https://go.dev/dl/go$go.src.tar.gz" | jq -r .hash)
 fi
 
+backup=$(mktemp)
+cp "$release" "$backup"
+cleanup() {
+  local status=$?
+  if ((status != 0)); then
+    cp "$backup" "$release"
+  fi
+  rm -f "$backup"
+}
+trap cleanup EXIT
+
 write() {
-  local updated
-  updated=$(jq "$@" "$release")
-  printf '%s\n' "$updated" >"$release"
+  local tmp
+  tmp=$(mktemp "$(dirname "$release")/.release.XXXXXX")
+  jq "$@" "$release" >"$tmp"
+  mv "$tmp" "$release"
 }
 
 # The hash a fixed-output derivation reports when it is built with a fake one.
 learn() {
   local log hash
   log=$(nix build --no-link "$root#silo-server.$1" 2>&1) || true
-  hash=$(sed -n 's/^ *got: *//p' <<<"$log")
+  hash=$(sed -n 's/^ *got: *//p' <<<"$log" | head -n 1)
   if [[ -z $hash ]]; then
     printf '%s\n' "$log" >&2
     echo "building silo-server.$1 did not report a hash" >&2
@@ -68,9 +92,9 @@ learn() {
 # The jq programs below name jq's own variables, not the shell's.
 # shellcheck disable=SC2016
 {
-  write --arg version "$version" --arg rev "$rev" --arg hash "$hash" \
-    --arg go "$go" --arg goHash "$goHash" --arg fake "$fake" '
-      .version = $version | .rev = $rev | .hash = $hash
+  write --arg version "$version" --arg rev "$rev" --arg commitDate "$commitDate" \
+    --arg hash "$hash" --arg go "$go" --arg goHash "$goHash" --arg fake "$fake" '
+      .version = $version | .rev = $rev | .commitDate = $commitDate | .hash = $hash
       | .go = { version: $go, hash: $goHash }
       | .pnpmDepsHash = $fake | .vendorHash = $fake'
 

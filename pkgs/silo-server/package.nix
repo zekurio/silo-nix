@@ -125,7 +125,10 @@ in
     "-w"
     "-X github.com/Silo-Server/silo-server/internal/buildinfo.revisionOverride=${rev}"
     "-X github.com/Silo-Server/silo-server/internal/buildinfo.dirtyOverride=false"
-  ];
+  ]
+  ++ lib.optional (
+    release ? commitDate
+  ) "-X github.com/Silo-Server/silo-server/internal/buildinfo.builtAtOverride=${release.commitDate}";
 
   # The tests start PostgreSQL and Redis in containers.
   doCheck = false;
@@ -135,6 +138,13 @@ in
   postInstall = ''
     wrapProgram "$out/bin/silo" \
       --suffix PATH : ${lib.makeBinPath [ silo-ffmpeg ]}
+  '';
+
+  doInstallCheck = true;
+  installCheckPhase = ''
+    runHook preInstallCheck
+    "$out/bin/silo" node-key generate --id 1 | grep -Eq '^snk1_1_'
+    runHook postInstallCheck
   '';
 
   passthru = {
