@@ -32,14 +32,25 @@ let
     includes = [ ];
   };
 
+  generateSecretKey = cfg.secretKeyFile == null && !(cfg.environment ? SECRET_KEY_FILE);
+
+  hasHomeMedia = builtins.any (
+    dir:
+    let
+      s = toString dir;
+    in
+    s == "/home" || lib.hasPrefix "/home/" s || s == "/root" || lib.hasPrefix "/root/" s
+  ) cfg.mediaDirs;
+
   prepare = pkgs.writeShellScript "silo-prepare" ''
     set -eu
     umask 077
     # Whoever can write the plugin cache can replace a plugin's binary and the
     # trust root its signature is checked against.
     ${lib.getExe' pkgs.coreutils "install"} -d -m 0700 ${pluginDir}
-    ${lib.optionalString (cfg.secretKeyFile == null) ''
+    ${lib.optionalString generateSecretKey ''
       if [ ! -s ${generatedSecretKey} ]; then
+        ${lib.getExe' pkgs.coreutils "rm"} -f ${generatedSecretKey}.tmp
         ${lib.getExe pkgs.openssl} rand -base64 48 > ${generatedSecretKey}.tmp
         ${lib.getExe' pkgs.coreutils "mv"} ${generatedSecretKey}.tmp ${generatedSecretKey}
       fi
@@ -48,7 +59,8 @@ let
 
   # Silo's migrations create these. vector and pg_stat_statements need a
   # superuser when they are absent, so creating them here keeps the silo role
-  # unprivileged.
+  # unprivileged. Only create pg_stat_statements when its library is preloaded,
+  # matching upstream's migration: otherwise querying its view fails.
   ensureExtensions = pkgs.writeShellApplication {
     name = "silo-postgresql-extensions";
     runtimeInputs = [ config.services.postgresql.package ];
@@ -57,7 +69,17 @@ let
         CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
         CREATE EXTENSION IF NOT EXISTS pg_trgm;
         CREATE EXTENSION IF NOT EXISTS citext;
-        CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+        DO $$
+        BEGIN
+          IF EXISTS (
+            SELECT 1
+            FROM unnest(string_to_array(current_setting('shared_preload_libraries'), ',')) AS lib
+            WHERE btrim(lib) = 'pg_stat_statements'
+          ) THEN
+            CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+          END IF;
+        END
+        $$;
       SQL
     '';
   };
@@ -94,13 +116,19 @@ in
       description = "Port of the Audiobookshelf-compatible API, when it is enabled in Silo's settings.";
     };
 
+    directUdpPort = lib.mkOption {
+      type = lib.types.port;
+      default = 8094;
+      description = "UDP port for Silo's direct connections.";
+    };
+
     openFirewall = lib.mkOption {
       type = lib.types.bool;
       default = false;
       description = ''
-        Open {option}`port`, {option}`jellyfinPort` and
-        {option}`audiobookshelfPort` in the firewall. Leave it off when a
-        reverse proxy on this host is the only client.
+        Open {option}`port`, {option}`jellyfinPort`, {option}`audiobookshelfPort`
+        (TCP) and {option}`directUdpPort` (UDP) in the firewall. Leave it off
+        when a reverse proxy on this host is the only client.
       '';
     };
 
@@ -246,6 +274,29 @@ in
         assertion = cfg.allowMediaWrites -> cfg.mediaDirs != [ ];
         message = "services.silo.allowMediaWrites needs services.silo.mediaDirs.";
       }
+      {
+        assertion = cfg.secretKeyFile != null -> !(cfg.credentials ? secret-key);
+        message = "services.silo.credentials.secret-key conflicts with services.silo.secretKeyFile.";
+      }
+      {
+        assertion = !(cfg.environment ? SECRET_KEY);
+        message = "Set services.silo.secretKeyFile instead of services.silo.environment.SECRET_KEY, which puts the key in the Nix store and conflicts with SECRET_KEY_FILE.";
+      }
+      {
+        assertion = cfg.secretKeyFile != null -> !(cfg.environment ? SECRET_KEY_FILE);
+        message = "Set either services.silo.secretKeyFile or services.silo.environment.SECRET_KEY_FILE, not both.";
+      }
+      {
+        assertion =
+          cfg.settings != { }
+          -> !(
+            cfg.environment ? SILO_CONFIG
+            || cfg.environment ? SILO_CONFIG_FILE
+            || cfg.environment ? SILO_PLUGINS
+            || cfg.environment ? SILO_PLUGINS_FILE
+          );
+        message = "services.silo.settings sets SILO_CONFIG_FILE and cannot be combined with SILO_CONFIG, SILO_CONFIG_FILE, SILO_PLUGINS, or SILO_PLUGINS_FILE in services.silo.environment.";
+      }
     ];
 
     users.groups.silo = { };
@@ -259,6 +310,7 @@ in
     services.postgresql = lib.mkIf cfg.database.createLocally {
       enable = true;
       extensions = ps: [ ps.pgvector ];
+      settings.shared_preload_libraries = "pg_stat_statements";
       ensureDatabases = [ "silo" ];
       ensureUsers = [
         {
@@ -270,6 +322,7 @@ in
 
     systemd.services.silo-postgresql-extensions = lib.mkIf cfg.database.createLocally {
       description = "PostgreSQL extensions for Silo";
+      partOf = [ "postgresql.service" ];
       requires = [ "postgresql-setup.service" ];
       after = [ "postgresql-setup.service" ];
       before = [ "silo.service" ];
@@ -289,11 +342,14 @@ in
       appendOnly = lib.mkDefault true;
     };
 
-    networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [
-      cfg.port
-      cfg.jellyfinPort
-      cfg.audiobookshelfPort
-    ];
+    networking.firewall = lib.mkIf cfg.openFirewall {
+      allowedTCPPorts = [
+        cfg.port
+        cfg.jellyfinPort
+        cfg.audiobookshelfPort
+      ];
+      allowedUDPPorts = [ cfg.directUdpPort ];
+    };
 
     systemd.services.silo =
       let
@@ -312,14 +368,24 @@ in
         after = [ "network-online.target" ] ++ backing;
         unitConfig.RequiresMountsFor = cfg.mediaDirs;
 
-        # Backups run pg_dump, which must be at least as new as the server.
+        # Backups run pg_dump and pg_restore, which must be at least as new as
+        # the database server. Keep pkgs.postgresql as a fallback for external
+        # databases; extraPackages comes first when another major is needed.
+        # Include nvidia-smi when NVIDIA drivers are enabled on the host.
         path =
-          cfg.extraPackages ++ lib.optional cfg.database.createLocally config.services.postgresql.package;
+          cfg.extraPackages
+          ++ [
+            (if cfg.database.createLocally then config.services.postgresql.package else pkgs.postgresql)
+          ]
+          ++ lib.optional (
+            config.hardware.nvidia.enabled && config.hardware.nvidia.package ? bin
+          ) config.hardware.nvidia.package.bin;
 
         environment = {
           PORT = toString cfg.port;
           JF_PORT = toString cfg.jellyfinPort;
           ABS_PORT = toString cfg.audiobookshelfPort;
+          SILO_NET_DIRECT_UDP_PORT = toString cfg.directUdpPort;
           HOME = stateDir;
           SECRET_KEY_FILE =
             if cfg.secretKeyFile == null then generatedSecretKey else "${credentialsDir}/secret-key";
@@ -374,13 +440,21 @@ in
           PrivateTmp = true;
           ProtectClock = true;
           ProtectControlGroups = true;
-          ProtectHome = true;
+          ProtectHome =
+            if !hasHomeMedia then
+              true
+            else if cfg.allowMediaWrites then
+              false
+            else
+              "read-only";
           ProtectHostname = true;
           ProtectKernelLogs = true;
           ProtectKernelModules = true;
           ProtectKernelTunables = true;
+          ProtectProc = "invisible";
           ProtectSystem = "strict";
           ReadWritePaths = lib.optionals cfg.allowMediaWrites cfg.mediaDirs;
+          RemoveIPC = true;
           RestrictAddressFamilies = [
             "AF_INET"
             "AF_INET6"

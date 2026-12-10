@@ -12,6 +12,14 @@ root=$(git rev-parse --show-toplevel)
 release=${1:-$root/pkgs/silo-ffmpeg/release.json}
 repo=Silo-Server/silo-ffmpeg
 
+nix() {
+  local extra=()
+  if [[ -n ${GITHUB_TOKEN:-} ]]; then
+    extra=(--option extra-access-tokens "github.com=$GITHUB_TOKEN")
+  fi
+  command nix --extra-experimental-features 'nix-command flakes' "${extra[@]}" "$@"
+}
+
 # GitHub allows few unauthenticated API requests per address, and CI runners
 # share addresses.
 auth=()
@@ -33,10 +41,10 @@ if [[ $version == "$current" ]]; then
   exit 0
 fi
 
-hash=$(nix --extra-experimental-features 'nix-command flakes' \
-  flake prefetch --json "github:$repo/$tag" | jq -r .hash)
+hash=$(nix flake prefetch --json "github:$repo/$tag" | jq -r .hash)
 
-updated=$(jq --arg version "$version" --arg hash "$hash" '.version = $version | .hash = $hash' "$release")
-printf '%s\n' "$updated" >"$release"
+tmp=$(mktemp "$(dirname "$release")/.release.XXXXXX")
+jq --arg version "$version" --arg hash "$hash" '.version = $version | .hash = $hash' "$release" >"$tmp"
+mv "$tmp" "$release"
 
 echo "silo-ffmpeg: $current -> $version"
