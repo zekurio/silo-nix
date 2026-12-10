@@ -1,24 +1,34 @@
 # silo-nix
 
-Nix packaging for [Silo](https://siloserver.org), the self-hosted media
-server: the server, its FFmpeg, and a NixOS module that runs it without a
-container.
+[Silo](https://siloserver.org) is a self-hosted media server. This flake
+packages the server and its FFmpeg, and has a NixOS module that runs Silo
+without a container.
 
-## Status
+## Packages
 
-A NixOS VM test boots the server against PostgreSQL and Redis on every change.
-Nobody has run this module against a real library or a real GPU yet. Hardware
-transcoding and the Jellyfin Web installer are untested.
+| Package | What it is |
+| --- | --- |
+| `silo-server` | The `silo` binary with the web app embedded. It finds `silo-ffmpeg` on its `PATH`. |
+| `silo-ffmpeg` | nixpkgs' `jellyfin-ffmpeg` with Silo's tone-mapping and subtitle filters. Upstream builds its FFmpeg from the same base. |
 
 Upstream has no releases and builds its images from `main`, so `silo-server`
-follows `main` too. A workflow pins the newest commit once a day, and the pin
-only lands when the build and the VM test pass.
+follows `main` too. A workflow pins the newest commit once a day. The pin
+lands only when both packages build and a NixOS VM test boots the server
+against PostgreSQL and Redis.
+
+`silo-server` builds with the Go release that upstream's `go.mod` names.
+nixpkgs can trail a new Go patch release by days, and until it catches up the
+package compiles that Go itself.
+
+The web app's build skips upstream's type check. That check runs a prebuilt
+binary that does not start in the Nix sandbox, and the bundle does not depend
+on it.
 
 ## Binary cache
 
 CI builds both packages for `x86_64-linux` and `aarch64-linux` and pushes them
 to [Cachix](https://zekurio.cachix.org). Without the cache you compile FFmpeg,
-which takes roughly ten minutes on a 16-core machine.
+which takes about ten minutes on a 16-core machine.
 
 ```nix
 {
@@ -29,25 +39,10 @@ which takes roughly ten minutes on a 16-core machine.
 }
 ```
 
-The cache only holds packages built with this flake's nixpkgs. Setting
-`inputs.nixpkgs.follows` on this flake, or taking the packages from the
-overlay, builds them with your nixpkgs and misses the cache. See
-[Hardware transcoding](#hardware-transcoding) for when you want that anyway.
-
-## Packages
-
-| Package | What it is |
-| --- | --- |
-| `silo-server` | The `silo` binary with the web app embedded. It finds `silo-ffmpeg` on its `PATH`. |
-| `silo-ffmpeg` | nixpkgs' `jellyfin-ffmpeg` with Silo's tone-mapping and subtitle filters built in, the way upstream builds its own FFmpeg. |
-
-`silo-server` builds with the Go release that upstream's `go.mod` names.
-nixpkgs can trail a new Go patch release by days, and until it catches up the
-package compiles that Go itself.
-
-The web app's build skips upstream's type check. That check runs a prebuilt
-binary that does not start in the Nix sandbox, and the bundle does not depend
-on it.
+The cache holds packages built with this flake's nixpkgs. If you set
+`inputs.nixpkgs.follows` on this flake or take the packages from the overlay,
+Nix builds them with your nixpkgs and misses the cache.
+[Hardware transcoding](#hardware-transcoding) explains when that is worth it.
 
 ## NixOS module
 
@@ -138,8 +133,8 @@ through `credentials` and root can stay its only reader:
 }
 ```
 
-A `SILO_*` variable in `environment` is stored on every start and turns
-read-only in the admin UI.
+Silo stores a `SILO_*` variable from `environment` on every start and makes
+that setting read-only in the admin UI.
 
 ### Hardware transcoding
 
@@ -162,8 +157,8 @@ the packages with your nixpkgs and accept the cache miss:
 
 ### Moving from the container image
 
-The module does not migrate a container install, and nobody has tested one
-yet. Three things have to match for the data to carry over:
+The module does not migrate a container install. Three things have to match
+for the data to carry over:
 
 - The `SECRET_KEY`. Without it Silo cannot read the credentials stored in the
   database.
@@ -175,15 +170,19 @@ yet. Three things have to match for the data to carry over:
 
 ### What the module leaves out
 
-- **Jellyfin Web.** Silo's installer clones and builds it at run time with
-  `git` and `npm`. Add both through `extraPackages` to try it. An install made
-  by the container keeps working from `/var/lib/silo/compat/jellyfin-web`.
-- **`CAP_NET_ADMIN`.** Upstream's compose file grants it so Silo can pick BBR
-  and larger send buffers on its sockets. The service runs without
-  capabilities and logs a warning about both at start. Behind a reverse proxy
-  on the same host neither matters, and `SILO_NET_TCP_SEND_BUFFER = "off"`
-  silences the second.
-- **Transcode and proxy nodes.** The module runs the one integrated server.
+Silo's Jellyfin Web installer clones and builds the client at run time with
+`git` and `npm`. The service has neither on its `PATH`, so add both through
+`extraPackages` if you want the installer. Silo serves the result from
+`/var/lib/silo/compat/jellyfin-web`, and an install the container made there
+carries over with the state directory.
+
+Upstream's compose file grants `CAP_NET_ADMIN` so Silo can pick BBR and larger
+send buffers on its sockets. The service runs without capabilities and logs a
+warning about both at start. Behind a reverse proxy on the same host neither
+matters, and `SILO_NET_TCP_SEND_BUFFER = "off"` silences the second warning.
+
+The module runs the one integrated server. It does not set up transcode or
+proxy nodes.
 
 ## Updating
 
@@ -201,9 +200,9 @@ nixpkgs does not have yet.
 
 Silo is not in nixpkgs. The `silo` package there is an unrelated MinIO fork.
 Several people package the server in their own configurations, and this flake
-borrows from them, most of all from
-[fosskar/nixfiles](https://github.com/fosskar/nixfiles), which worked out
-building `silo-ffmpeg` on top of `jellyfin-ffmpeg`. The others are
+borrows from them. [fosskar/nixfiles](https://github.com/fosskar/nixfiles)
+worked out how to build `silo-ffmpeg` on top of `jellyfin-ffmpeg`, and this
+flake does the same. The others are
 [wimpysworld/nix-config](https://github.com/wimpysworld/nix-config),
 [ethnt/e10](https://github.com/ethnt/e10),
 [greysilly7/nixos-config](https://github.com/greysilly7/nixos-config) and

@@ -68,6 +68,11 @@ let
       pnpmConfigHook
     ];
 
+    # The bundle needs a little over 2 GB of JavaScript heap. Node sizes its
+    # default limit from the machine's memory, and on a 16 GB CI runner that
+    # default is 2 GB, where the build aborts.
+    env.NODE_OPTIONS = "--max-old-space-size=4096";
+
     # `pnpm run build` type-checks first with tsrs, a prebuilt binary that
     # does not run in the sandbox. Upstream's CI does that check; the bundle
     # does not depend on it.
