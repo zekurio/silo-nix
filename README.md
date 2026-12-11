@@ -27,14 +27,14 @@ on it.
 ## Binary cache
 
 CI builds both packages for `x86_64-linux` and `aarch64-linux` and pushes them
-to [Cachix](https://zekurio.cachix.org). Without the cache you compile FFmpeg,
+to [Attic](https://cache.zekurio.me/zekurio). Without the cache you compile FFmpeg,
 which takes about ten minutes on a 16-core machine.
 
 ```nix
 {
   nix.settings = {
-    extra-substituters = [ "https://zekurio.cachix.org" ];
-    extra-trusted-public-keys = [ "zekurio.cachix.org-1:mv0mACvSLZtBkXXh5YDPPXmFBJ/eO+VkSzep6LJZrAg=" ];
+    extra-substituters = [ "https://cache.zekurio.me/zekurio" ];
+    extra-trusted-public-keys = [ "zekurio:G+JTWo2guoIkJkulhc/yIuW5iP2HSihgqxYWofoTISg=" ];
   };
 }
 ```

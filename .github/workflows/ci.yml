@@ -58,13 +58,18 @@ jobs:
       - uses: cachix/install-nix-action@v32
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            extra-substituters = https://cache.zekurio.me/zekurio
+            extra-trusted-public-keys = zekurio:G+JTWo2guoIkJkulhc/yIuW5iP2HSihgqxYWofoTISg=
 
-      # Pulls from the cache, and pushes everything built here when the token
-      # is set. Pull requests from forks get no secrets, so they only pull.
-      - uses: cachix/cachix-action@v18
+      - name: Publish trusted builds to Attic
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: ryanccn/attic-action@0095d3354efbcc697a0dcd181308c977e4ef3b3a
         with:
-          name: zekurio
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          endpoint: https://cache.zekurio.me/
+          cache: zekurio
+          token: ${{ secrets.ATTIC_TOKEN }}
+          skip-use: "true"
 
       - name: Build
         env:
