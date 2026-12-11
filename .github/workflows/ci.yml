@@ -64,7 +64,7 @@ jobs:
 
       - name: Publish trusted builds to Attic
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        uses: ryanccn/attic-action@0095d3354efbcc697a0dcd181308c977e4ef3b3a
+        uses: ryanccn/attic-action@dc99f5eb1d5c0495aa26f7b56337b30011fa153e # v0.5.2
         with:
           endpoint: https://cache.zekurio.me/
           cache: zekurio
