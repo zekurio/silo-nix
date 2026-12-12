@@ -29,6 +29,21 @@ and API servers, even if a compatibility API is disabled. Other modes open
 only `port`. To allow specific ports or interfaces, use NixOS firewall
 rules instead. Silo listens on all addresses.
 
+## Jellyfin Web
+
+In `integrated` or `api` mode, `jellyfinWeb.enable = true;` enables Silo's
+Jellyfin API and supplies the [patched web client](builds.md#what-the-lock-covers).
+Silo serves the files itself. To check the default setup, open
+[localhost:8096/web/](http://localhost:8096/web/) on the server.
+
+The service mounts the package read-only at
+`/var/lib/silo/compat/jellyfin-web`. If you changed the install root in
+Silo, restore that path. If you disabled the Jellyfin Web UI in Silo,
+turn it back on there. The module leaves that preference alone.
+
+Update the client through the flake. Disabling the option removes the
+service mount and makes any previous installation visible to Silo again.
+
 ## Media and state
 
 `mediaDirs` lists the mounts Silo waits for. An unmounted library can make a

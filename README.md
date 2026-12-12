@@ -1,11 +1,9 @@
-<img src="docs/icon.svg" align="right" width="108" alt="">
-
 # silo-nix
 
-Run [Silo](https://siloserver.org) on NixOS. One module can start a media
-server with PostgreSQL and Redis, add a GPU worker on another machine, or
-run a streaming proxy. This community flake supports `x86_64-linux` and
-`aarch64-linux`.
+Run [Silo](https://siloserver.org) on NixOS with local PostgreSQL and Redis.
+You can also run a GPU worker or streaming proxy on a separate machine.
+
+This community flake supports `x86_64-linux` and `aarch64-linux`.
 
 [Nodes](docs/nodes.md) · [Options and secrets](docs/configuration.md) · [Binary cache](#binary-cache) · [Builds and updates](docs/builds.md)
 
@@ -52,26 +50,20 @@ journalctl -u silo.service -f
 first start and needs it to decrypt stored credentials and backups. You can
 supply [your own key](docs/configuration.md#secrets) before the first start.
 
-## Add Jellyfin Web
+## Jellyfin client compatibility
+
+Enable Jellyfin Web if your client loads its interface from the server,
+like [Jellyfin for LG webOS](https://github.com/jellyfin/jellyfin-webos).
+Clients with their own interface, including [Jellyfin for Samsung Tizen](https://github.com/jellyfin/jellyfin-tizen),
+only need Silo's Jellyfin API.
 
 ```nix
 services.silo.jellyfinWeb.enable = true;
 ```
 
-Open [localhost:8096/web/](http://localhost:8096/web/). If you connect over
-SSH, add `-L 8096:localhost:8096` to the tunnel above. Silo's own UI stays
-on port 8080. Jellyfin clients can use the API without the browser app.
-
-Nix builds the client at Silo's pinned commit and applies its playback
-patch. The service mounts the result read-only over its default install
-directory. It can serve the client offline without Git or npm. Update
-the client through the flake. Turning the option off reveals any earlier
-install.
-
-If you changed the install root in Silo, restore
-`/var/lib/silo/compat/jellyfin-web`. If you disabled the Web UI in Silo,
-turn it back on there. The module enables the compatibility API and leaves
-that separate UI preference alone.
+Connect the app to your Silo server at `http://<server>:8096` by default.
+The TV needs network access to that port. Silo serves [Jellyfin Web](docs/configuration.md#jellyfin-web)
+at `/web/` on the same port and keeps its own interface on port 8080.
 
 ## Run the tools
 
