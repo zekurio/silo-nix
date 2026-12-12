@@ -5,6 +5,7 @@
   fetchPnpmDeps,
   fetchurl,
   go_1_27,
+  libwebp,
   makeBinaryWrapper,
   nodejs_24,
   pkg-config,
@@ -108,8 +109,11 @@ in
     pkg-config
   ];
 
-  # internal/imageutil links libvips through cgo.
-  buildInputs = [ vips ];
+  # internal/imageutil links libvips and libwebp through cgo.
+  buildInputs = [
+    libwebp
+    vips
+  ];
 
   # web/embed.go embeds web/dist. This runs in preConfigure because
   # buildGoModule copies preBuild and postPatch into the vendoring derivation,
