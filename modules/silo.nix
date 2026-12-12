@@ -8,6 +8,19 @@
 
 let
   cfg = config.services.silo;
+  primary = lib.elem cfg.mode [
+    "integrated"
+    "api"
+  ];
+  transcode = cfg.mode == "transcode";
+  localByDefault = primary || cfg.mode == "frontend";
+  fileOption =
+    description:
+    lib.mkOption {
+      type = lib.types.nullOr lib.types.externalPath;
+      default = null;
+      inherit description;
+    };
 
   # Upstream's defaults for artwork, the Jellyfin Web install and user
   # databases all sit under this path, so it is not an option.
@@ -32,7 +45,7 @@ let
     includes = [ ];
   };
 
-  generateSecretKey = cfg.secretKeyFile == null && !(cfg.environment ? SECRET_KEY_FILE);
+  generateSecretKey = !transcode && cfg.secretKeyFile == null && !(cfg.environment ? SECRET_KEY_FILE);
 
   hasHomeMedia = builtins.any (
     dir:
@@ -85,17 +98,35 @@ let
   };
 in
 {
+  imports = [ ./nodes.nix ];
+
   options.services.silo = {
     enable = lib.mkEnableOption "the Silo media server";
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = siloPackages.silo-server;
-      defaultText = lib.literalExpression "silo-nix.packages.\${system}.silo-server";
+      default = if transcode then siloPackages.silo-node else siloPackages.silo-server;
+      defaultText = lib.literalExpression ''if mode == "transcode" then siloPackages.silo-node else siloPackages.silo-server'';
       description = ''
-        The Silo package. It carries its own FFmpeg, `silo-ffmpeg`, after
-        everything else on the service's `PATH`.
+        The Silo executable. Transcode nodes default to the worker build without the web app or libvips.
       '';
+    };
+
+    ffmpegPackage = lib.mkOption {
+      type = lib.types.package;
+      default = cfg.package.ffmpeg or siloPackages.silo-ffmpeg;
+      defaultText = lib.literalExpression "package.ffmpeg or siloPackages.silo-ffmpeg";
+      description = "Package providing ffmpeg and ffprobe for this host. The default includes Silo's filters.";
+    };
+
+    jellyfinWeb = {
+      enable = lib.mkEnableOption "the pinned Jellyfin Web client on the Jellyfin listener";
+      package = lib.mkOption {
+        type = lib.types.package;
+        default = siloPackages.silo-jellyfin-web;
+        defaultText = lib.literalExpression "silo-nix.packages.\${system}.silo-jellyfin-web";
+        description = "Silo-compatible Jellyfin Web install root with assets and metadata under current/.";
+      };
     };
 
     port = lib.mkOption {
@@ -126,8 +157,8 @@ in
       type = lib.types.bool;
       default = false;
       description = ''
-        Open {option}`port`, {option}`jellyfinPort`, {option}`audiobookshelfPort`
-        (TCP) and {option}`directUdpPort` (UDP) in the firewall. Leave it off
+        Open the main TCP port. Integrated and API servers also open the
+        compatibility TCP ports and the direct UDP port. Leave it off
         when a reverse proxy on this host is the only client.
       '';
     };
@@ -141,9 +172,9 @@ in
         and backups with, at least 32 characters. systemd passes it to the
         service as a credential, so only root needs to read it.
 
-        When this is null the service generates a key on its first start and
-        keeps it in {file}`${generatedSecretKey}`. A backup is only readable
-        with the key of the server that took it, so back the key up too.
+        By default a server generates a key on its first start and keeps it
+        in {file}`${generatedSecretKey}`. Back up that key with the database.
+        Proxies need the core's key. Transcode nodes use {option}`node.keyFile`.
       '';
     };
 
@@ -162,7 +193,8 @@ in
       '';
       description = ''
         Silo's deployment document, passed as `SILO_CONFIG_FILE`. It declares
-        plugins and their configuration, which Silo applies on every start.
+        plugins and AI providers, which Silo applies on every start.
+        The module supplies `apiVersion = 1` for nonempty documents.
         The file lands in the Nix store, so give a secret as
         `{ fromFile = "<path>"; }` and never inline. See
         <https://github.com/Silo-Server/silo-server/blob/main/contracts/plugins/provisioning/v1/schema.json>.
@@ -177,9 +209,10 @@ in
         SILO_HW_ACCEL = "auto";
       };
       description = ''
-        Extra environment variables. A `SILO_*` setting given here is stored
-        on every start and becomes read-only in the admin UI. These win over
-        the variables this module sets.
+        Extra environment variables. On integrated and API servers, Silo
+        saves supported settings on every start and makes those settings
+        read-only in the admin UI. Use {option}`mode` and {option}`node`
+        for node configuration.
       '';
     };
 
@@ -230,9 +263,8 @@ in
       default = [ ];
       example = lib.literalExpression "[ pkgs.git pkgs.nodejs_24 ]";
       description = ''
-        Packages to put on the service's `PATH`, ahead of the FFmpeg that
-        {option}`package` carries. Silo's Jellyfin Web installer needs `git`
-        and `npm`.
+        Packages to put first on the service's `PATH`. Use {option}`jellyfinWeb.enable`
+        for an offline Jellyfin Web install.
       '';
     };
 
@@ -246,30 +278,89 @@ in
       description = "Fonts FFmpeg renders text subtitles with when it burns them into a transcode.";
     };
 
+    database.urlFile = fileOption "File containing the PostgreSQL connection URL. Setting it disables local setup by default.";
     database.createLocally = lib.mkOption {
       type = lib.types.bool;
-      default = true;
+      default = localByDefault && cfg.database.urlFile == null;
+      defaultText = lib.literalExpression ''(builtins.elem mode [ "integrated" "api" "frontend" ]) && database.urlFile == null'';
       description = ''
         Create a `silo` database and role in this host's PostgreSQL, with the
-        extensions Silo needs, and connect to it over the Unix socket. When
-        false, give `DATABASE_URL` through {option}`environmentFiles`, or
-        `DATABASE_URL_FILE` through {option}`environment`.
+        extensions Silo needs, and connect over the Unix socket. For an
+        external database use {option}`database.urlFile` or supply
+        `DATABASE_URL` through {option}`environmentFiles`.
       '';
     };
 
+    redis.urlFile = fileOption "File containing the Redis connection URL. Setting it disables local setup by default.";
     redis.createLocally = lib.mkOption {
       type = lib.types.bool;
-      default = true;
+      default = localByDefault && cfg.redis.urlFile == null;
+      defaultText = lib.literalExpression ''(builtins.elem mode [ "integrated" "api" "frontend" ]) && redis.urlFile == null'';
       description = ''
-        Run a Redis server for Silo, reached over a Unix socket. When false,
-        give `REDIS_URL` or `REDIS_URL_FILE` yourself. Silo starts without
-        Redis, but Watch Party rooms need it.
+        Run Redis for Silo on a Unix socket. For external Redis use
+        {option}`redis.urlFile` or supply `REDIS_URL` through
+        {option}`environmentFiles`. Proxies and Watch Party rooms need Redis.
       '';
     };
   };
 
   config = lib.mkIf cfg.enable {
     assertions = [
+      {
+        assertion = cfg.jellyfinWeb.enable -> (cfg.environment.SILO_JELLYFIN_ENABLED or "true") == "true";
+        message = "services.silo.jellyfinWeb.enable requires the Jellyfin API. Remove the SILO_JELLYFIN_ENABLED override.";
+      }
+      {
+        assertion = cfg.jellyfinWeb.enable -> primary;
+        message = "services.silo.jellyfinWeb.enable requires integrated or api mode.";
+      }
+      {
+        assertion =
+          !transcode
+          || (
+            !cfg.database.createLocally
+            && !cfg.redis.createLocally
+            && cfg.database.urlFile == null
+            && cfg.redis.urlFile == null
+            && cfg.secretKeyFile == null
+            && cfg.settings == { }
+          );
+        message = "A Silo transcode node takes its settings from the core. Remove local database, Redis, secretKeyFile and settings options.";
+      }
+      {
+        assertion =
+          cfg.database.urlFile != null
+          ->
+            !cfg.database.createLocally
+            && !(cfg.environment ? DATABASE_URL || cfg.environment ? DATABASE_URL_FILE);
+        message = "services.silo.database.urlFile conflicts with a local database or DATABASE_URL settings.";
+      }
+      {
+        assertion =
+          cfg.redis.urlFile != null
+          -> !cfg.redis.createLocally && !(cfg.environment ? REDIS_URL || cfg.environment ? REDIS_URL_FILE);
+        message = "services.silo.redis.urlFile conflicts with local Redis or REDIS_URL settings.";
+      }
+      {
+        assertion =
+          transcode
+          || cfg.database.createLocally
+          || cfg.database.urlFile != null
+          || cfg.environment ? DATABASE_URL
+          || cfg.environment ? DATABASE_URL_FILE
+          || cfg.environmentFiles != [ ];
+        message = "Set services.silo.database.urlFile or supply DATABASE_URL when database.createLocally is false.";
+      }
+      {
+        assertion =
+          cfg.mode != "proxy"
+          || cfg.redis.createLocally
+          || cfg.redis.urlFile != null
+          || cfg.environment ? REDIS_URL
+          || cfg.environment ? REDIS_URL_FILE
+          || cfg.environmentFiles != [ ];
+        message = "Set services.silo.redis.urlFile or supply the core's Redis URL for a proxy.";
+      }
       {
         assertion = cfg.allowMediaWrites -> cfg.mediaDirs != [ ];
         message = "services.silo.allowMediaWrites needs services.silo.mediaDirs.";
@@ -297,6 +388,11 @@ in
           );
         message = "services.silo.settings sets SILO_CONFIG_FILE and cannot be combined with SILO_CONFIG, SILO_CONFIG_FILE, SILO_PLUGINS, or SILO_PLUGINS_FILE in services.silo.environment.";
       }
+    ];
+
+    services.silo.credentials = lib.mkMerge [
+      (lib.mkIf (cfg.database.urlFile != null) { database-url = cfg.database.urlFile; })
+      (lib.mkIf (cfg.redis.urlFile != null) { redis-url = cfg.redis.urlFile; })
     ];
 
     users.groups.silo = { };
@@ -345,10 +441,12 @@ in
     networking.firewall = lib.mkIf cfg.openFirewall {
       allowedTCPPorts = [
         cfg.port
+      ]
+      ++ lib.optionals primary [
         cfg.jellyfinPort
         cfg.audiobookshelfPort
       ];
-      allowedUDPPorts = [ cfg.directUdpPort ];
+      allowedUDPPorts = lib.optional primary cfg.directUdpPort;
     };
 
     systemd.services.silo =
@@ -374,7 +472,8 @@ in
         # Include nvidia-smi when NVIDIA drivers are enabled on the host.
         path =
           cfg.extraPackages
-          ++ [
+          ++ [ cfg.ffmpegPackage ]
+          ++ lib.optionals (!transcode) [
             (if cfg.database.createLocally then config.services.postgresql.package else pkgs.postgresql)
           ]
           ++ lib.optional (
@@ -383,21 +482,32 @@ in
 
         environment = {
           PORT = toString cfg.port;
+          HOME = stateDir;
+          FONTCONFIG_FILE = fontsConf;
+        }
+        // lib.optionalAttrs primary {
           JF_PORT = toString cfg.jellyfinPort;
           ABS_PORT = toString cfg.audiobookshelfPort;
           SILO_NET_DIRECT_UDP_PORT = toString cfg.directUdpPort;
-          HOME = stateDir;
+          SILO_TRANSCODE_DIR = "${cacheDir}/transcode";
+          SILO_DOWNLOAD_ARTIFACT_DIR = "${cacheDir}/download-artifacts";
+        }
+        // lib.optionalAttrs (!transcode) {
           SECRET_KEY_FILE =
             if cfg.secretKeyFile == null then generatedSecretKey else "${credentialsDir}/secret-key";
           SILO_PLUGIN_CACHE_DIR = pluginDir;
-          SILO_TRANSCODE_DIR = "${cacheDir}/transcode";
-          SILO_DOWNLOAD_ARTIFACT_DIR = "${cacheDir}/download-artifacts";
-          FONTCONFIG_FILE = fontsConf;
         }
+        // lib.optionalAttrs cfg.jellyfinWeb.enable { SILO_JELLYFIN_ENABLED = "true"; }
+        // lib.optionalAttrs (cfg.database.urlFile != null) {
+          DATABASE_URL_FILE = "${credentialsDir}/database-url";
+        }
+        // lib.optionalAttrs (cfg.redis.urlFile != null) { REDIS_URL_FILE = "${credentialsDir}/redis-url"; }
         // lib.optionalAttrs cfg.database.createLocally { DATABASE_URL = localDatabaseUrl; }
         // lib.optionalAttrs cfg.redis.createLocally { REDIS_URL = "unix://${redis.unixSocket}"; }
         // lib.optionalAttrs (cfg.settings != { }) {
-          SILO_CONFIG_FILE = settingsFormat.generate "silo-deployment.json" cfg.settings;
+          SILO_CONFIG_FILE = settingsFormat.generate "silo-deployment.json" (
+            { apiVersion = 1; } // cfg.settings
+          );
         }
         // cfg.environment;
 
@@ -419,19 +529,26 @@ in
           WorkingDirectory = stateDir;
           UMask = "0027";
 
+          # Only the service sees the packaged client. Leave any mutable install intact.
+          BindReadOnlyPaths = lib.optional cfg.jellyfinWeb.enable "${cfg.jellyfinWeb.package}:${stateDir}/compat/jellyfin-web";
           EnvironmentFile = cfg.environmentFiles;
           LoadCredential =
             lib.optional (cfg.secretKeyFile != null) "secret-key:${cfg.secretKeyFile}"
             ++ lib.mapAttrsToList (name: path: "${name}:${path}") cfg.credentials;
 
-          ExecStartPre = prepare;
+          ExecStartPre = lib.optional (!transcode) prepare;
           ExecStart = lib.getExe cfg.package;
           # The restart button in the admin UI exits cleanly.
           Restart = "always";
           RestartSec = 5;
           # Silo drains requests and playback sessions for up to about 110
           # seconds after its shutdown delay.
-          TimeoutStopSec = 120;
+          # Transcode nodes also drain active jobs for up to ten minutes.
+          TimeoutStopSec =
+            if !transcode then
+              120
+            else
+              120 + (if cfg.node.drainTimeout == null then 600 else cfg.node.drainTimeout);
 
           # No device restrictions: hardware transcoding opens the GPU.
           CapabilityBoundingSet = "";

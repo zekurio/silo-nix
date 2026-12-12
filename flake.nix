@@ -24,6 +24,33 @@
         packages // { default = packages.silo-server; }
       );
 
+      apps = forAllSystems (
+        pkgs:
+        let
+          packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+          app = package: name: {
+            type = "app";
+            program = lib.getExe' package name;
+            meta.description = package.meta.description;
+          };
+        in
+        {
+          default = app packages.silo-server "silo";
+          silo-node = {
+            type = "app";
+            program = toString (
+              pkgs.writeShellScript "silo-node" ''
+                export MODE=transcode
+                exec ${lib.getExe packages.silo-node} "$@"
+              ''
+            );
+            meta.description = packages.silo-node.meta.description;
+          };
+          ffmpeg = app packages.silo-ffmpeg "ffmpeg";
+          ffprobe = app packages.silo-ffmpeg "ffprobe";
+        }
+      );
+
       nixosModules.default = {
         key = "silo-nix:nixosModules.default";
         imports = [
@@ -41,8 +68,22 @@
 
       checks = forAllSystems (
         pkgs:
-        import ./pkgs { inherit pkgs; }
+        let
+          packages = import ./pkgs { inherit pkgs; };
+        in
+        packages
         // {
+          jellyfin-web-status = pkgs.runCommand "silo-jellyfin-web-status" { } ''
+            ${lib.getExe packages.silo-server} compat-web status \
+              --dir ${packages.silo-jellyfin-web} > "$out"
+            ${lib.getExe pkgs.jq} -e '
+              .web_state == "installed" and .installed_version == .pinned_version
+              and .license_present and .provenance_present' "$out"
+          '';
+          nodes = import ./tests/nodes.nix {
+            inherit pkgs;
+            module = self.nixosModules.default;
+          };
           instance = import ./tests/instance.nix {
             inherit pkgs;
             module = self.nixosModules.default;
