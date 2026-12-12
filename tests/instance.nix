@@ -37,6 +37,7 @@ pkgs.testers.runNixOSTest {
     services.silo = {
       enable = true;
       port = 8090;
+      jellyfinWeb.enable = true;
       directUdpPort = 8095;
       openFirewall = true;
       secretKeyFile = "/etc/silo-test/secret-key";
@@ -64,6 +65,7 @@ pkgs.testers.runNixOSTest {
     let
       inherit (nodes.server.services.silo) package;
       port = toString nodes.server.services.silo.port;
+      web = nodes.declared.services.silo.jellyfinWeb.package;
       declaredPort = toString nodes.declared.services.silo.port;
     in
     ''
@@ -148,5 +150,13 @@ pkgs.testers.runNixOSTest {
           declared.succeed("test \"$(stat -c %U /etc/silo-test/example)\" = root")
           declared.succeed("test -s /run/credentials/silo.service/example")
           no_startup_errors(declared)
+
+      with subtest("Jellyfin Web is available offline and private to the service mount"):
+          declared.succeed("curl -fsS http://127.0.0.1:8096/web/ | cmp - ${web}/current/index.html")
+          declared.succeed("curl -fsS http://127.0.0.1:8096/web/SILO-JELLYFIN-WEB.json | cmp - ${web}/current/SILO-JELLYFIN-WEB.json")
+          declared.fail("test -e /var/lib/silo/compat/jellyfin-web/current/index.html")
+          declared.succeed("systemctl restart silo.service")
+          healthy(declared, ${declaredPort}, timeout=300)
+          declared.succeed("curl -fsS http://127.0.0.1:8096/web/ | cmp - ${web}/current/index.html")
     '';
 }

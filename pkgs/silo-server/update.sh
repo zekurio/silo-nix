@@ -4,8 +4,8 @@
 # Pins silo-server to the newest commit on upstream's main branch.
 #
 # Upstream has no releases, so the version is the commit's date. The Go
-# release comes from the commit's go.mod, and the two dependency hashes from
-# building their fetchers.
+# release comes from the commit's go.mod, and the dependency hashes from
+# building their fetchers. Pin the Jellyfin Web version the server expects.
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
@@ -39,9 +39,11 @@ fi
 
 commitDate=$(jq -r .commit.committer.date <<<"$commit")
 version=0-unstable-$(date -ud "$commitDate" +%F)
-hash=$(nix flake prefetch --json "github:$repo/$rev" | jq -r .hash)
+sourceInfo=$(nix flake prefetch --json "github:$repo/$rev")
+hash=$(jq -er .hash <<<"$sourceInfo")
+src=$(jq -er .storePath <<<"$sourceInfo")
 
-goMod=$(curl -fsSL "https://raw.githubusercontent.com/$repo/$rev/go.mod")
+goMod=$(<"$src/go.mod")
 go=$(sed -n 's/^go \([0-9.]*\)[[:space:]]*$/\1/p' <<<"$goMod")
 if [[ $go != *.*.* ]]; then
   toolchain=$(sed -n 's/^toolchain go\([0-9.]*\)[[:space:]]*$/\1/p' <<<"$goMod")
@@ -79,11 +81,11 @@ write() {
 # The hash a fixed-output derivation reports when it is built with a fake one.
 learn() {
   local log hash
-  log=$(nix build --no-link "$root#silo-server.$1" 2>&1) || true
+  log=$(nix build --no-link "$root#$1" 2>&1) || true
   hash=$(sed -n 's/^ *got: *//p' <<<"$log" | head -n 1)
   if [[ -z $hash ]]; then
     printf '%s\n' "$log" >&2
-    echo "building silo-server.$1 did not report a hash" >&2
+    echo "building $1 did not report a hash" >&2
     exit 1
   fi
   printf '%s\n' "$hash"
@@ -98,8 +100,30 @@ learn() {
       | .go = { version: $go, hash: $goHash }
       | .pnpmDepsHash = $fake | .vendorHash = $fake'
 
-  write --arg hash "$(learn web.pnpmDeps)" '.pnpmDepsHash = $hash'
-  write --arg hash "$(learn goModules)" '.vendorHash = $hash'
+  pnpmHash=$(learn silo-server.web.pnpmDeps)
+  write --arg hash "$pnpmHash" '.pnpmDepsHash = $hash'
+  vendorHash=$(learn silo-server.goModules)
+  write --arg hash "$vendorHash" '.vendorHash = $hash'
+
+  webVersion=$(awk '$1 == "const" && $2 == "DefaultJellyfinWebVersion" {print $4}' \
+    "$src/internal/config/config.go" | tr -d '"')
+  webRev=$(awk -v v="\"$webVersion\":" '$1 == v {print $2}' \
+    "$src/internal/jellycompat/web_component.go" | tr -d '",')
+  if [[ ! $webVersion =~ ^[0-9.]+$ || ! $webRev =~ ^[0-9a-f]{40}$ ]]; then
+    echo "Missing Silo pin for Jellyfin Web '$webVersion'" >&2
+    exit 1
+  fi
+  if [[ $webRev != "$(jq -r .jellyfinWeb.rev "$release")" || $webVersion != "$(jq -r .jellyfinWeb.version "$release")" ]]; then
+    webInfo=$(nix flake prefetch --json "github:jellyfin/jellyfin-web/$webRev")
+    webHash=$(jq -er .hash <<<"$webInfo")
+    webDate=$(jq -er '.locked.lastModified | todateiso8601' <<<"$webInfo")
+    write --arg version "$webVersion" --arg rev "$webRev" --arg date "$webDate" \
+      --arg hash "$webHash" --arg fake "$fake" '
+        .jellyfinWeb = { version: $version, rev: $rev, commitDate: $date, hash: $hash, npmDepsHash: $fake }'
+    npmHash=$(learn silo-jellyfin-web.npmDeps)
+    write --arg hash "$npmHash" '.jellyfinWeb.npmDepsHash = $hash'
+    echo "Pinned Jellyfin Web $webVersion to $webRev"
+  fi
 }
 
 echo "silo-server: ${current:0:12} -> ${rev:0:12} ($version)"

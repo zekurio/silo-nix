@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="title">
+  <title id="title">A play button inside a six-armed snowflake</title>
+  <defs>
+    <path id="arm" d="M-8-21 8.8-50.1H22.7L12.8-33H38.8L45.7-21Z"/>
+  </defs>
+  <g transform="translate(64 64)">
+    <use href="#arm" fill="#3972df"/>
+    <use href="#arm" transform="rotate(60)" fill="#68b8ff"/>
+    <use href="#arm" transform="rotate(120)" fill="#3972df"/>
+    <use href="#arm" transform="rotate(180)" fill="#ff8d21"/>
+    <use href="#arm" transform="rotate(240)" fill="#ff385b"/>
+    <use href="#arm" transform="rotate(300)" fill="#68b8ff"/>
+    <path fill="#ff385b" d="M-8-12Q-8-15-5-13L14-2Q17 0 14 2L-5 13Q-8 15-8 12Z"/>
+  </g>
+</svg>
