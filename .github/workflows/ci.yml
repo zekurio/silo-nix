@@ -62,16 +62,8 @@ jobs:
             extra-substituters = https://cache.zekurio.me/zekurio
             extra-trusted-public-keys = zekurio:G+JTWo2guoIkJkulhc/yIuW5iP2HSihgqxYWofoTISg=
 
-      - name: Publish trusted builds to Attic
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        uses: ryanccn/attic-action@dc99f5eb1d5c0495aa26f7b56337b30011fa153e # v0.5.2
-        with:
-          endpoint: https://cache.zekurio.me/
-          cache: zekurio
-          token: ${{ secrets.ATTIC_TOKEN }}
-          skip-use: "true"
-
       - name: Build
+        shell: bash
         env:
           SYSTEM: ${{ matrix.system }}
           VM_TESTS: ${{ matrix.vm-tests }}
@@ -80,4 +72,43 @@ jobs:
             checks: builtins.concatStringsSep \"\\n\" (map (name: \".#checks.$SYSTEM.\${name}\")
               (builtins.filter (name: $VM_TESTS || !(checks.\${name} ? driverInteractive))
                 (builtins.attrNames checks)))" \
-            | xargs nix build -L --no-link --keep-going
+            | xargs -r nix build -L --no-link --keep-going --print-out-paths \
+            | tee "$RUNNER_TEMP/silo-paths"
+          test -s "$RUNNER_TEMP/silo-paths"
+
+      # Push the checked output closures directly to R2 over S3 multipart.
+      # This step must succeed before the update workflow advances main.
+      - name: Publish checked outputs
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_EC2_METADATA_DISABLED: "true"
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          NIX_SIGNING_KEY: ${{ secrets.NIX_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$AWS_ACCESS_KEY_ID"
+          test -n "$AWS_SECRET_ACCESS_KEY"
+          test -n "$NIX_SIGNING_KEY"
+
+          umask 077
+          key_file="$RUNNER_TEMP/nix-signing.key"
+          printf '%s' "$NIX_SIGNING_KEY" > "$key_file"
+          trap 'rm -f "$key_file"' EXIT
+
+          nix copy --stdin \
+            --to "s3://nix-cache/zekurio?endpoint=https://04de66ad96a4d9db030547f44899566f.r2.cloudflarestorage.com&region=auto&compression=zstd&multipart-upload=true&multipart-chunk-size=33554432&secret-key=$key_file" \
+            < "$RUNNER_TEMP/silo-paths"
+
+          # Keep nix-cache-info populated and fresh under the 30-day R2
+          # lifecycle rule as long as builds continue publishing.
+          if command -v aws >/dev/null 2>&1; then
+            printf 'StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 41\n' \
+              | aws s3 cp - s3://nix-cache/zekurio/nix-cache-info \
+                  --endpoint-url https://04de66ad96a4d9db030547f44899566f.r2.cloudflarestorage.com \
+                  --region auto \
+                  --content-type text/x-nix-cache-info
+          fi
