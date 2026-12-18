@@ -1,10 +1,10 @@
 {
-  "version": "0-unstable-2026-12-17",
-  "rev": "c7bd80b27d71c3f69b85f32db94fd9e9cee9d284",
-  "commitDate": "2026-12-17T05:19:27Z",
-  "hash": "sha256-gEo4gwopQP/BA70mAWvKyZ2tTrbFrpQuiYJheES2G/M=",
+  "version": "0-unstable-2026-12-18",
+  "rev": "c010f9d0b48cd1f3ddeed5a87b2025028640d1c1",
+  "commitDate": "2026-12-18T02:23:37Z",
+  "hash": "sha256-yPd8JfCQmr9MRLX2lkZ7SsGTww2KLbeLDfH+umU8Y8w=",
   "pnpmDepsHash": "sha256-2xX3LyqnzbQ9AjDIPPz2S+dVDQyO0QYiqDr8lRXeuPc=",
-  "vendorHash": "sha256-xE0dw91WswYhzBKZlrmJuYwrshD036sw9p7S7oUQIpQ=",
+  "vendorHash": "sha256-TYQYEScbECauPz6Cymv4fUT2iW3gaFnJTJt4MGlGfcg=",
   "go": {
     "version": "1.27.5",
     "hash": "sha256-cri6xmlmaxpycG8HA7q/iTbzFhg6/UzcR5rbKlmzR3k="
