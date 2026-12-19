@@ -13,7 +13,11 @@ let
     "api"
   ];
   transcode = cfg.mode == "transcode";
-  localByDefault = primary || cfg.mode == "frontend";
+  remote = lib.elem cfg.mode [
+    "proxy"
+    "transcode"
+  ];
+  localByDefault = !remote;
   fileOption =
     description:
     lib.mkOption {
@@ -45,7 +49,7 @@ let
     includes = [ ];
   };
 
-  generateSecretKey = !transcode && cfg.secretKeyFile == null && !(cfg.environment ? SECRET_KEY_FILE);
+  generateSecretKey = !remote && cfg.secretKeyFile == null && !(cfg.environment ? SECRET_KEY_FILE);
 
   hasHomeMedia = builtins.any (
     dir:
@@ -174,7 +178,7 @@ in
 
         By default a server generates a key on its first start and keeps it
         in {file}`${generatedSecretKey}`. Back up that key with the database.
-        Proxies need the core's key. Transcode nodes use {option}`node.keyFile`.
+        Proxies and transcode nodes use {option}`node.keyFile` instead.
       '';
     };
 
@@ -299,7 +303,8 @@ in
       description = ''
         Run Redis for Silo on a Unix socket. For external Redis use
         {option}`redis.urlFile` or supply `REDIS_URL` through
-        {option}`environmentFiles`. Proxies and Watch Party rooms need Redis.
+        {option}`environmentFiles`. Watch Party rooms and cluster-wide download
+        caps across proxies need Redis on the core.
       '';
     };
   };
@@ -316,7 +321,7 @@ in
       }
       {
         assertion =
-          !transcode
+          !remote
           || (
             !cfg.database.createLocally
             && !cfg.redis.createLocally
@@ -325,7 +330,7 @@ in
             && cfg.secretKeyFile == null
             && cfg.settings == { }
           );
-        message = "A Silo transcode node takes its settings from the core. Remove local database, Redis, secretKeyFile and settings options.";
+        message = "A Silo ${cfg.mode} node takes its settings from the core. Remove database, Redis, secretKeyFile and settings options.";
       }
       {
         assertion =
@@ -343,23 +348,13 @@ in
       }
       {
         assertion =
-          transcode
+          remote
           || cfg.database.createLocally
           || cfg.database.urlFile != null
           || cfg.environment ? DATABASE_URL
           || cfg.environment ? DATABASE_URL_FILE
           || cfg.environmentFiles != [ ];
         message = "Set services.silo.database.urlFile or supply DATABASE_URL when database.createLocally is false.";
-      }
-      {
-        assertion =
-          cfg.mode != "proxy"
-          || cfg.redis.createLocally
-          || cfg.redis.urlFile != null
-          || cfg.environment ? REDIS_URL
-          || cfg.environment ? REDIS_URL_FILE
-          || cfg.environmentFiles != [ ];
-        message = "Set services.silo.redis.urlFile or supply the core's Redis URL for a proxy.";
       }
       {
         assertion = cfg.allowMediaWrites -> cfg.mediaDirs != [ ];
@@ -473,7 +468,7 @@ in
         path =
           cfg.extraPackages
           ++ [ cfg.ffmpegPackage ]
-          ++ lib.optionals (!transcode) [
+          ++ lib.optionals (!remote) [
             (if cfg.database.createLocally then config.services.postgresql.package else pkgs.postgresql)
           ]
           ++ lib.optional (
@@ -492,7 +487,7 @@ in
           SILO_TRANSCODE_DIR = "${cacheDir}/transcode";
           SILO_DOWNLOAD_ARTIFACT_DIR = "${cacheDir}/download-artifacts";
         }
-        // lib.optionalAttrs (!transcode) {
+        // lib.optionalAttrs (!remote) {
           SECRET_KEY_FILE =
             if cfg.secretKeyFile == null then generatedSecretKey else "${credentialsDir}/secret-key";
           SILO_PLUGIN_CACHE_DIR = pluginDir;
@@ -536,7 +531,7 @@ in
             lib.optional (cfg.secretKeyFile != null) "secret-key:${cfg.secretKeyFile}"
             ++ lib.mapAttrsToList (name: path: "${name}:${path}") cfg.credentials;
 
-          ExecStartPre = lib.optional (!transcode) prepare;
+          ExecStartPre = lib.optional (!remote) prepare;
           ExecStart = lib.getExe cfg.package;
           # The restart button in the admin UI exits cleanly.
           Restart = "always";

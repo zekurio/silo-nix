@@ -8,12 +8,12 @@ host. Use `mode` to choose its job.
 | `integrated` | Full server, the default | Yes |
 | `api` | API server, library scanner and background jobs | Yes |
 | `frontend` | Frontend process without the scanner or background workers | Yes |
-| `proxy` | Stream delivery with access to the core's database and Redis | No |
+| `proxy` | Stream delivery connected to the core with a node key | No |
 | `transcode` | Worker that takes jobs from the core | No |
 
-See [nodes](nodes.md) for pairing, proxy registration and the
-`transcodeNodes` declaration. Set the mode in Nix so the module knows
-which dependencies, credentials and ports to configure.
+See [nodes](nodes.md) for pairing, proxies and the `transcodeNodes`
+declaration. Set the mode in Nix so the module knows which dependencies,
+credentials and ports to configure.
 
 ## Ports
 
@@ -123,8 +123,9 @@ Preload `pg_stat_statements` before creating that extension. Use
 `pg_dump` than the host default.
 
 To run an integrated server without Redis, set
-`redis.createLocally = false;` and omit the URL. Watch Party rooms need
-Redis. A proxy needs the same Redis instance and database as the core.
+`redis.createLocally = false;` and omit the URL. Watch Party rooms and
+cluster-wide download caps across proxies need Redis on the core. Proxies
+themselves connect only to the core.
 
 ## Hardware transcoding
 

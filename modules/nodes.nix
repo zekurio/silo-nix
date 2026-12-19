@@ -11,6 +11,7 @@ let
   inherit (cfg) node;
   transcode = cfg.mode == "transcode";
   proxy = cfg.mode == "proxy";
+  remote = proxy || transcode;
   url = types.strMatching "https?://[^/[:space:]]+[^[:space:]]*";
   count = types.ints.between 0 2147483647;
   optional =
@@ -32,13 +33,13 @@ let
   };
   declared = lib.filterAttrs (_: value: value != null);
   sharedEnv = declared {
+    SILO_CORE_URL = node.coreUrl;
+    SILO_CORE_SPKI_SHA256 = node.coreSpkiSha256;
+  };
+  transcodeEnv = declared {
     SILO_NODE_NAME = node.name;
     SILO_NODE_URL = node.url;
     SILO_NODE_GROUP = node.group;
-  };
-  transcodeEnv = declared {
-    SILO_CORE_URL = node.coreUrl;
-    SILO_CORE_SPKI_SHA256 = node.coreSpkiSha256;
     SILO_NODE_DRAIN_TIMEOUT = node.drainTimeout;
     SILO_NODE_HW_ACCEL = node.hwAccel;
     SILO_NODE_HW_DEVICE = node.hwDevice;
@@ -49,10 +50,21 @@ let
   proxyEnv = declared {
     SILO_NODE_MAX_BANDWIDTH_KBPS = node.maxBandwidthKbps;
     SILO_NODE_MAX_STREAMS = node.maxStreams;
-    SILO_NODE_PUBLIC_URL = node.publicUrl;
   };
 in
 {
+  imports = [
+    (lib.mkRemovedOptionModule [ "services" "silo" "node" "register" ] ''
+      Silo proxy nodes no longer self-register through the database. Create the
+      proxy in Admin > Nodes, issue a node key there, and set
+      services.silo.node.coreUrl and services.silo.node.keyFile instead.
+    '')
+    (lib.mkRemovedOptionModule [ "services" "silo" "node" "publicUrl" ] ''
+      Silo proxy nodes no longer declare their public URL from the environment.
+      Set the proxy's public URL in Admin > Nodes instead.
+    '')
+  ];
+
   options.services.silo = {
     mode = mkOption {
       type = types.enum [
@@ -64,7 +76,7 @@ in
       ];
       default = cfg.environment.MODE or "integrated";
       defaultText = lib.literalExpression ''environment.MODE or "integrated"'';
-      description = "Silo process mode. A transcode node only connects to the core. A proxy shares the core's PostgreSQL, Redis and secret key.";
+      description = "Silo process mode. Proxy and transcode nodes connect only to the core with their own node keys.";
     };
 
     transcodeNodes =
@@ -90,20 +102,18 @@ in
         '';
 
     node = {
-      coreUrl = optional url "Core URL the transcode node connects to.";
-      coreSpkiSha256 = optional types.nonEmptyStr "TLS public key pin for a transcode node connecting directly to the core.";
+      coreUrl = optional url "Core URL the proxy or transcode node connects to.";
+      coreSpkiSha256 = optional types.nonEmptyStr "TLS public key pin for a proxy or transcode node connecting directly to the core.";
       drainTimeout = optional count "Seconds to let active transcodes finish on shutdown. Silo defaults to 600. Zero stops immediately.";
       hwAccel = optional types.nonEmptyStr "Hardware acceleration method to declare on this transcode node.";
       hwDevice = optional types.nonEmptyStr "GPU device to declare on this transcode node.";
       downloadArtifactMaxBytes = optional types.ints.unsigned "Storage budget for prepared downloads on this transcode node, in bytes.";
-      keyFile = optional types.externalPath "Runtime file containing this transcode node's key.";
-      name = optional types.nonEmptyStr "Name this node declares to the core.";
-      url = optional url "This node's own URL, required for a proxy.";
-      group = optional types.nonEmptyStr "Node group for stream placement.";
-      register = lib.mkEnableOption "automatic registration of this proxy on first start";
-      publicUrl = optional url "Address clients use to reach this proxy.";
-      maxBandwidthKbps = optional count "Maximum proxy bandwidth in kilobits per second.";
-      maxStreams = optional count "Maximum concurrent streams on this proxy.";
+      keyFile = optional types.externalPath "Runtime file containing this proxy or transcode node's key.";
+      name = optional types.nonEmptyStr "Name this transcode node declares to the core.";
+      url = optional url "URL this transcode node declares to the core.";
+      group = optional types.nonEmptyStr "Node group this transcode node declares for stream placement.";
+      maxBandwidthKbps = optional count "Maximum proxy bandwidth in kilobits per second. Can only lower the cap configured on the core.";
+      maxStreams = optional count "Maximum concurrent streams on this proxy. Can only lower the cap configured on the core.";
       maxTranscodes = optional count "Maximum concurrent jobs on this transcode node.";
       sourceAccess =
         optional
@@ -136,32 +146,28 @@ in
         message = "services.silo.transcodeNodes needs an integrated or API server and supplies SILO_TRANSCODE_NODES_FILE itself.";
       }
       {
-        assertion = !transcode || (node.coreUrl != null && node.keyFile != null);
-        message = "Set services.silo.node.coreUrl and services.silo.node.keyFile for a transcode node.";
+        assertion = !remote || (node.coreUrl != null && node.keyFile != null);
+        message = "Set services.silo.node.coreUrl and services.silo.node.keyFile for a ${cfg.mode} node.";
       }
       {
-        assertion = !proxy || node.url != null;
-        message = "Set services.silo.node.url to the proxy's own URL.";
+        assertion = remote || (node.keyFile == null && sharedEnv == { });
+        message = "services.silo.node.coreUrl, coreSpkiSha256 and keyFile apply only to proxy and transcode nodes.";
       }
       {
-        assertion = !proxy || cfg.secretKeyFile != null || cfg.environment ? SECRET_KEY_FILE;
-        message = "The proxy needs the core's secret key. Set services.silo.secretKeyFile.";
+        assertion = transcode || transcodeEnv == { };
+        message = "Transcode node options (name, url, group, drainTimeout, hwAccel, hwDevice, downloadArtifactMaxBytes, sourceAccess, maxTranscodes) require services.silo.mode = \"transcode\". Proxies take name, URL, public URL and group from Admin > Nodes.";
       }
       {
-        assertion = transcode || (node.keyFile == null && transcodeEnv == { });
-        message = "services.silo.node.keyFile and transcode settings require transcode mode.";
-      }
-      {
-        assertion = proxy || (!node.register && proxyEnv == { });
-        message = "Proxy registration, public URL and stream or bandwidth limits require services.silo.mode = proxy.";
-      }
-      {
-        assertion = proxy || transcode || sharedEnv == { };
-        message = "services.silo.node options apply only to proxies and transcode nodes.";
+        assertion = proxy || proxyEnv == { };
+        message = "services.silo.node.maxStreams and services.silo.node.maxBandwidthKbps require services.silo.mode = \"proxy\".";
       }
       {
         assertion = !(cfg.environment ? SILO_NODE_KEY);
         message = "Use services.silo.node.keyFile to keep the node key out of the Nix store.";
+      }
+      {
+        assertion = !(cfg.environment ? SILO_NODE_KEY_FILE);
+        message = "Use services.silo.node.keyFile instead of services.silo.environment.SILO_NODE_KEY_FILE.";
       }
     ];
 
@@ -176,8 +182,7 @@ in
       MODE = cfg.mode;
     }
     // lib.mapAttrs (_: toString) (sharedEnv // transcodeEnv // proxyEnv)
-    // lib.optionalAttrs node.register { SILO_NODE_REGISTER = "true"; }
-    // lib.optionalAttrs transcode { SILO_NODE_KEY_FILE = "/run/credentials/silo.service/node-key"; }
+    // lib.optionalAttrs remote { SILO_NODE_KEY_FILE = "/run/credentials/silo.service/node-key"; }
     // lib.optionalAttrs (cfg.transcodeNodes != null) { SILO_TRANSCODE_NODES_FILE = declaration; };
   };
 }

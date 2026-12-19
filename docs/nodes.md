@@ -79,38 +79,44 @@ the previous declarations alone.
 
 ## Add a proxy
 
-A proxy needs the same PostgreSQL database, Redis instance and master key
-as the core. The default local sockets work on one host. For a remote
-proxy, first arrange authenticated connections over a private network
-and give both hosts the corresponding URL files. Each file contains a
-single URL, without a variable name.
+A proxy connects only to the core with a node key. It needs no PostgreSQL
+connection, no Redis connection and no master key.
+
+Create the proxy in Admin > Nodes on the core with its internal URL, public
+URL and group, then issue a node key for it there. Put that key in a
+root-readable secret file on the proxy host, such as `/run/secrets/proxy`.
 
 ```nix
 services.silo = {
   enable = true;
   mode = "proxy";
-  secretKeyFile = "/run/secrets/silo-master";
-  database.urlFile = "/run/secrets/silo-postgres-url";
-  redis.urlFile = "/run/secrets/silo-redis-url";
+  mediaDirs = [ "/tank/media" ];
   node = {
-    name = "west";
-    url = "https://west.internal.example.com";
-    publicUrl = "https://west.example.com";
-    register = true;
+    coreUrl = "https://media.example.com";
+    keyFile = "/run/secrets/proxy";
     maxStreams = 20;
   };
 };
 ```
 
-`node.url` identifies this proxy on the core. `node.publicUrl` is the address
-clients use. Set `register = true` to let the proxy add itself or create a
-matching entry on the core first. Mount any media the proxy reads locally.
+Mount any media the proxy serves at the paths configured on the core and
+grant the `silo` user read access. A proxy takes its name, URL, public URL
+and group from Admin > Nodes. It can also declare `node.maxStreams` and
+`node.maxBandwidthKbps`. Those caps only lower the limits set on the core
+and stay locked in Admin > Nodes while set.
 
-Both node types accept `node.name`, `node.url` and `node.group`. Leave a
-field unset to let Silo manage it. A proxy can also set `node.maxBandwidthKbps`.
+If you are upgrading from an older database-backed proxy, upgrade the core,
+transcode nodes and proxies together. Issue each proxy a node key in
+Admin > Nodes, switch it to `node.coreUrl` and `node.keyFile`, and remove
+`secretKeyFile`, `database.urlFile`, `redis.urlFile`, `node.name`,
+`node.url`, `node.group`, `node.publicUrl` and `node.register`.
 
-On workers, set `node.hwAccel` and `node.hwDevice` to override the core's
-GPU settings. Use `node.downloadArtifactMaxBytes` to limit prepared downloads.
-`node.coreSpkiSha256` pins the core's TLS public key for a direct connection.
+Both node types accept `node.coreSpkiSha256` to pin the core's TLS public
+key on a direct connection.
+
+On transcode workers, `node.name`, `node.url` and `node.group` declare
+fields to the core; leave a field unset to let Silo manage it. Set
+`node.hwAccel` and `node.hwDevice` to override the core's GPU settings, and
+use `node.downloadArtifactMaxBytes` to limit prepared downloads.
 `node.drainTimeout` gives active jobs up to 600 seconds by default when
 the service stops. Set it to zero to skip the wait.
