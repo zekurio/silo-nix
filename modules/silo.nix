@@ -295,6 +295,16 @@ in
       '';
     };
 
+    database.preloadPgStatStatements = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Append `pg_stat_statements` to the local PostgreSQL cluster's preload
+        libraries. Disable this if the host manages the list itself. Silo
+        creates the extension in its database whenever the library is loaded.
+      '';
+    };
+
     redis.urlFile = fileOption "File containing the Redis connection URL. Setting it disables local setup by default.";
     redis.createLocally = lib.mkOption {
       type = lib.types.bool;
@@ -401,7 +411,9 @@ in
     services.postgresql = lib.mkIf cfg.database.createLocally {
       enable = true;
       extensions = ps: [ ps.pgvector ];
-      settings.shared_preload_libraries = "pg_stat_statements";
+      settings.shared_preload_libraries = lib.mkIf cfg.database.preloadPgStatStatements (
+        lib.mkAfter [ "pg_stat_statements" ]
+      );
       ensureDatabases = [ "silo" ];
       ensureUsers = [
         {

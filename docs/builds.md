@@ -21,8 +21,10 @@ Go version, dependency hashes and Jellyfin Web commit. Silo builds from
 `main`. The update script records the commit date in the binary so a rebuild
 doesn't change the reported build time.
 
-The server embeds its Vite bundle. The build skips the upstream type
-checker because its prebuilt executable cannot run in the Nix sandbox.
+The web build runs `pnpm exec tsc -b` before Vite bundles the app for the
+server. This uses upstream's TypeScript fallback because the prebuilt
+`tsrs` binary expects a dynamic linker outside the Nix store.
+
 If nixpkgs trails the Go patch version in `go.mod`, the package builds
 that release from the pinned Go sources. The worker uses upstream's
 `silo_node` build tag with the same vendored Go dependencies.

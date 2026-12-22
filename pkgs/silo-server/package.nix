@@ -74,11 +74,11 @@ let
     # default is 2 GB, where the build aborts.
     env.NODE_OPTIONS = "--max-old-space-size=4096";
 
-    # `pnpm run build` type-checks first with tsrs, a prebuilt binary that
-    # does not run in the sandbox. Upstream's CI does that check; the bundle
-    # does not depend on it.
+    # Use the tsc fallback from scripts/typecheck.mjs. The bundled tsrs
+    # binary expects a dynamic linker outside the Nix store.
     buildPhase = ''
       runHook preBuild
+      pnpm exec tsc -b
       pnpm exec vite build
       runHook postBuild
     '';

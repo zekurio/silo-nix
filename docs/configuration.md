@@ -105,6 +105,42 @@ each time an integrated or API server starts. Settings it saves to the
 database become read-only in the admin UI. Removing an override lets you
 edit the saved value again.
 
+### Use sops-nix
+
+If the host already uses [sops-nix](https://github.com/Mic92/sops-nix),
+store the master key under `silo-master` in the encrypted `secrets.yaml`.
+For an existing server, copy the **current** key into SOPS. Replacing it
+would prevent Silo from decrypting stored credentials and backups.
+
+```nix
+{ config, ... }:
+{
+  sops.secrets.silo-master = {
+    sopsFile = ./secrets.yaml;
+    restartUnits = [ "silo.service" ];
+  };
+
+  services.silo = {
+    enable = true;
+    secretKeyFile = config.sops.secrets.silo-master.path;
+  };
+}
+```
+
+Keep the decrypted file readable only by root. Systemd passes a copy to
+Silo as a credential at service start.
+
+## Share local PostgreSQL
+
+By default, Silo appends `pg_stat_statements` to the host's PostgreSQL
+preload libraries. Other services can still add their own entries. If the
+host already lists `pg_stat_statements` or you want to manage preloads
+yourself, set `services.silo.database.preloadPgStatStatements = false;`.
+
+The module creates the extension in the local `silo` database only when
+PostgreSQL has loaded the library. Disabling the option leaves any existing
+extension in place.
+
 ## Use existing databases
 
 ```nix

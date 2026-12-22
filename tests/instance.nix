@@ -1,4 +1,4 @@
-# Two servers, each whole on one host. `server` takes every default and
+# Two servers, each whole on one host. `server` uses Silo's default preloads and
 # generates its secret key. `declared` is given its key, a credential and a
 # deployment document, the way a host with a secrets manager sets it up.
 { pkgs, module }:
@@ -17,6 +17,7 @@ pkgs.testers.runNixOSTest {
     imports = [ module ];
     virtualisation = vm;
 
+    services.postgresql.settings.shared_preload_libraries = [ "auto_explain" ];
     services.silo = {
       enable = true;
       mediaDirs = [ "/srv/media" ];
@@ -34,8 +35,10 @@ pkgs.testers.runNixOSTest {
     ];
     virtualisation = vm;
 
+    services.postgresql.settings.shared_preload_libraries = "auto_explain";
     services.silo = {
       enable = true;
+      database.preloadPgStatStatements = false;
       port = 8090;
       jellyfinWeb.enable = true;
       directUdpPort = 8095;
@@ -100,8 +103,12 @@ pkgs.testers.runNixOSTest {
           healthy(server, ${port}, timeout=300)
           assert key == server.succeed("cat /var/lib/silo/secret-key"), "the key changed on restart"
 
+      show_preloads = "runuser -u postgres -- psql -d silo -tAc 'SHOW shared_preload_libraries'"
+      list_extensions = "runuser -u silo -- psql -d silo -tAc 'SELECT extname FROM pg_extension'"
+
       with subtest("database"):
-          extensions = server.succeed("runuser -u silo -- psql -d silo -tAc 'SELECT extname FROM pg_extension'")
+          assert server.succeed(show_preloads).strip() == "auto_explain,pg_stat_statements"
+          extensions = server.succeed(list_extensions).splitlines()
           for extension in ["vector", "pg_trgm", "citext", "pg_stat_statements"]:
               assert extension in extensions, f"{extension} is missing: {extensions}"
           # pg_stat_statements only works when its library is preloaded.
@@ -131,9 +138,13 @@ pkgs.testers.runNixOSTest {
 
       no_startup_errors(server)
 
-      with subtest("declared secrets and settings"):
+      with subtest("host-managed preload libraries"):
           declared.wait_for_unit("silo.service")
           healthy(declared, ${declaredPort})
+          assert declared.succeed(show_preloads).strip() == "auto_explain"
+          assert "pg_stat_statements" not in declared.succeed(list_extensions).splitlines()
+
+      with subtest("declared secrets and settings"):
           env = environ(declared)
           assert "SECRET_KEY_FILE=/run/credentials/silo.service/secret-key" in env, env
           assert "SILO_CONFIG_FILE=/nix/store/" in env, env
