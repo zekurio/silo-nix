@@ -1,11 +1,11 @@
-# Looks for new Silo commits, a new silo-ffmpeg and a newer nixpkgs once a
-# day. Each one that changed gets its own branch, is built and checked, and
-# lands on main.
+# Check for Silo and FFmpeg releases and a newer nixpkgs once a day.
+# Each change gets its own branch and lands on main after CI passes.
 name: Update
 
 on:
   schedule:
-    - cron: "17 4 * * *"
+    # Upstream schedules its Sunday releases for 15:00 UTC.
+    - cron: "17 16 * * *"
   workflow_dispatch:
 
 # A second run waits for the first instead of racing it on the same branches.

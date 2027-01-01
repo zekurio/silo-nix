@@ -20,11 +20,13 @@ in
     buildInputs = [ ];
     preConfigure = "";
     installCheckPhase = ''
+      runHook preInstallCheck
       if "$out/bin/silo" node-key generate --id 1 >log 2>&1; then
         echo "expected the transcode-only build" >&2
         exit 1
       fi
       grep -F "only as a transcode node" log
+      runHook postInstallCheck
     '';
     meta = old.meta // {
       description = "Standalone Silo transcode node";

@@ -16,10 +16,11 @@ starts an API server, a transcode node and a proxy on an isolated network.
 
 The system flake lock pins this repository. Its [own lock](../flake.lock)
 pins nixpkgs, including the Jellyfin FFmpeg base. The
-[server pin](../pkgs/silo-server/release.json) records the Silo commit,
-Go version, dependency hashes and Jellyfin Web commit. Silo builds from
-`main`. The update script records the commit date in the binary so a rebuild
-doesn't change the reported build time.
+[server pin](../pkgs/silo-server/release.json) records the Silo version,
+the commit behind its Git tag, the Go version, dependency hashes and the
+Jellyfin Web commit. Both binaries report the release version in
+`silo node version` and the admin dashboard. They use the commit date as
+the build time so it stays the same across rebuilds.
 
 The web build runs `pnpm exec tsc -b` before Vite bundles the app for the
 server. This uses upstream's TypeScript fallback because the prebuilt
@@ -53,10 +54,29 @@ nix flake update nixpkgs
 nix flake check -L
 ```
 
-The daily [update workflow](../.github/workflows/update.yml) tests one
-change at a time. When the server changes its Jellyfin Web default, the
-server update brings the matching client with it. If the FFmpeg base and
-overlay move together, update both pins on one branch and test them together.
+The daily [update workflow](../.github/workflows/update.yml) checks for
+[new Silo releases](https://github.com/Silo-Server/silo-server/releases/latest)
+and tests each pin change before merging it. It picks up weekly minor
+releases and intervening patches, skips prereleases and won't downgrade
+an existing release pin.
+
+To pin a specific release or try unreleased changes in a local checkout,
+replace the server update command with one of these:
+
+```sh
+SILO_SERVER_VERSION=0.24.0 bash pkgs/silo-server/update.sh
+SILO_SERVER_VERSION=dev bash pkgs/silo-server/update.sh
+```
+
+`dev` pins the current commit on upstream's `main`. The binaries report its
+short commit ID instead of a release version. `SILO_SERVER_VERSION` only
+affects the update script. Commit the new pin and point your system's
+flake input at that checkout or fork. Before switching back from `dev`,
+check that the release includes any migrations the snapshot applied.
+
+When the server changes its Jellyfin Web default, the server update brings
+the matching client with it. If the FFmpeg base and overlay move together,
+update both pins on one branch and test them together.
 
 ## Prior work
 

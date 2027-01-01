@@ -1,11 +1,8 @@
 #!/usr/bin/env nix-shell
 #!nix-shell -i bash -p curl jq nix
 # shellcheck shell=bash
-# Pins silo-server to the newest commit on upstream's main branch.
-#
-# Upstream has no releases, so the version is the commit's date. The Go
-# release comes from the commit's go.mod, and the dependency hashes from
-# building their fetchers. Pin the Jellyfin Web version the server expects.
+# Pin the latest published release. Set SILO_SERVER_VERSION to a specific
+# version or to dev for a snapshot of main.
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
@@ -28,17 +25,47 @@ if [[ -n ${GITHUB_TOKEN:-} ]]; then
   auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
 fi
 
-current=$(jq -r .rev "$release")
-commit=$(curl -fsSL "${auth[@]}" "https://api.github.com/repos/$repo/commits/main")
-rev=$(jq -r .sha <<<"$commit")
-
-if [[ $rev == "$current" ]]; then
-  echo "silo-server is already at ${rev:0:12}"
-  exit 0
+api=https://api.github.com/repos/$repo
+current=$(jq -er .version "$release")
+requested=${SILO_SERVER_VERSION:-latest}
+if [[ $requested == dev ]]; then
+  ref=main
+else
+  if [[ $requested == latest ]]; then
+    ref=$(curl -fsSL "${auth[@]}" "$api/releases/latest" | jq -er .tag_name)
+  else
+    ref="v${requested#v}"
+  fi
+  if [[ ! $ref =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+    echo "unexpected silo-server release tag '$ref'" >&2
+    exit 1
+  fi
+  version=${ref#v}
+  # A published version is immutable. Don't follow a moved tag or let a
+  # withdrawal of the latest release roll back a migrated database.
+  if [[ $version == "$current" ]]; then
+    echo "silo-server is already at $version"
+    exit 0
+  fi
+  if [[ $requested == latest && $current != 0-unstable-* ]] &&
+    ! printf '%s\n' "$current" "$version" | sort -VC; then
+    echo "refusing to downgrade silo-server from $current to $version" >&2
+    exit 1
+  fi
 fi
 
-commitDate=$(jq -r .commit.committer.date <<<"$commit")
-version=0-unstable-$(date -ud "$commitDate" +%F)
+# Resolve the tag itself. A release's target_commitish can be a branch.
+commit=$(curl -fsSL "${auth[@]}" "$api/commits/$ref")
+rev=$(jq -er '.sha | select(test("^[0-9a-f]{40}$"))' <<<"$commit")
+commitDate=$(jq -er .commit.committer.date <<<"$commit")
+if [[ $requested == dev ]]; then
+  version=0-unstable-$(date -ud "$commitDate" +%F)
+  if [[ $version == "$current" && $rev == "$(jq -er .rev "$release")" ]]; then
+    echo "silo-server is already at $version (${rev:0:12})"
+    exit 0
+  fi
+fi
+
 sourceInfo=$(nix flake prefetch --json "github:$repo/$rev")
 hash=$(jq -er .hash <<<"$sourceInfo")
 src=$(jq -er .storePath <<<"$sourceInfo")
@@ -126,4 +153,4 @@ learn() {
   fi
 }
 
-echo "silo-server: ${current:0:12} -> ${rev:0:12} ($version)"
+echo "silo-server: $current -> $version (${rev:0:12})"

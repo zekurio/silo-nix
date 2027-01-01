@@ -42,7 +42,7 @@ jobs:
           case $TARGET in
             silo-server)
               bash pkgs/silo-server/update.sh
-              title="Update silo-server to $(jq -r '.rev[:12]' pkgs/silo-server/release.json)"
+              title="Update silo-server to $(jq -r .version pkgs/silo-server/release.json)"
               ;;
             silo-ffmpeg)
               bash pkgs/silo-ffmpeg/update.sh

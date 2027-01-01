@@ -9,6 +9,9 @@ This community flake supports `x86_64-linux` and `aarch64-linux`.
 
 ## Start a server
 
+If you're [moving from a container](docs/configuration.md#moving-from-a-container),
+check the data paths before the first start.
+
 Add this input to your system flake and include `silo-nix` in the arguments
 to `outputs`.
 
@@ -101,13 +104,21 @@ instead. That can help with [GPU driver mismatches](docs/configuration.md#hardwa
 
 ## Upgrade
 
-Commit your system's `flake.lock`. Use the same lock on the core and its
-nodes. Back up the database and key before upgrading. Silo runs migrations
-at startup and a NixOS rollback leaves the database at the newer schema.
+This flake follows [Silo releases](https://github.com/Silo-Server/silo-server/releases)
+rather than every merge to `main`. Your system's `flake.lock` pins the
+[server version](pkgs/silo-server/release.json) until you update the input.
+Commit the lock and use it on the core and all nodes. For a specific release
+or a snapshot of `main`, see [Refresh pins](docs/builds.md#refresh-pins).
+
+Read the release notes before upgrading. The [v0.24.0 notes](https://github.com/Silo-Server/silo-server/releases/tag/v0.24.0)
+cover changes to proxies, transcode nodes and API scripts. Back up the
+database, configuration and secret key, and verify that you can restore
+them. A NixOS rollback won't undo database migrations.
 
 ```sh
 nix flake update silo-nix
 ```
 
-Review the lock change and rebuild the hosts. See [how the pins and VM tests
-work](docs/builds.md) or [move an existing container install](docs/configuration.md#moving-from-a-container).
+Review the lock change and rebuild. For a [multi-host setup](docs/nodes.md),
+stop all old API servers before starting the new ones. Upgrade transcode
+nodes next, then proxies, all in the same maintenance window.

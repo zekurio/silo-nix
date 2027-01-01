@@ -17,10 +17,10 @@
 }:
 
 let
-  # Upstream has no tags or releases; its images are built from main.
-  # update.sh writes this pin.
   release = lib.importJSON ./release.json;
   inherit (release) version rev;
+  dev = lib.hasPrefix "0-unstable-" version;
+  buildInfo = "github.com/Silo-Server/silo-server/internal/buildinfo";
 
   src = fetchFromGitHub {
     owner = "Silo-Server";
@@ -127,12 +127,11 @@ in
   ldflags = [
     "-s"
     "-w"
-    "-X github.com/Silo-Server/silo-server/internal/buildinfo.revisionOverride=${rev}"
-    "-X github.com/Silo-Server/silo-server/internal/buildinfo.dirtyOverride=false"
+    "-X ${buildInfo}.revisionOverride=${rev}"
+    "-X ${buildInfo}.dirtyOverride=false"
+    "-X ${buildInfo}.builtAtOverride=${release.commitDate}"
   ]
-  ++ lib.optional (
-    release ? commitDate
-  ) "-X github.com/Silo-Server/silo-server/internal/buildinfo.builtAtOverride=${release.commitDate}";
+  ++ lib.optional (!dev) "-X ${buildInfo}.versionOverride=${version}";
 
   # The tests start PostgreSQL and Redis in containers.
   doCheck = false;
@@ -151,6 +150,11 @@ in
     runHook postInstallCheck
   '';
 
+  # Both builds expose the same identity as the admin dashboard.
+  postInstallCheck = ''
+    "$out/bin/silo" node version | grep -Fx '${if dev then builtins.substring 0 8 rev else version}'
+  '';
+
   passthru = {
     inherit go web;
     ffmpeg = silo-ffmpeg;
@@ -159,7 +163,12 @@ in
   meta = {
     description = "Self-hosted media server with Jellyfin and Audiobookshelf compatible APIs";
     homepage = "https://siloserver.org";
-    downloadPage = "https://github.com/Silo-Server/silo-server";
+    downloadPage = "https://github.com/Silo-Server/silo-server/releases";
+    changelog =
+      if dev then
+        "https://github.com/Silo-Server/silo-server/commit/${rev}"
+      else
+        "https://github.com/Silo-Server/silo-server/releases/tag/v${version}";
     license = lib.licenses.agpl3Plus;
     mainProgram = "silo";
     platforms = lib.platforms.linux;
